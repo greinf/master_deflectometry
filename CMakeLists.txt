@@ -9,11 +9,23 @@ message (STATUS "[${PROJECT_NAME}] Processing ${CMAKE_CURRENT_LIST_FILE}")
 
 # ---------------- Vimba X ----------------
 # Cache variable (so VS / presets can set it)
-set(VIMBAX_ROOT "${VIMBAX_ROOT}" CACHE PATH "Root of Vimba X installation")
+set(VIMBAX_ROOT "" CACHE PATH "Root of Vimba X installation")
 
 # Allow setting via environment variable VIMBAX_ROOT
-if(NOT DEFINED VIMBAX_ROOT AND DEFINED ENV{VIMBAX_ROOT})
-    set(VIMBAX_ROOT "$ENV{VIMBAX_ROOT}")
+if(NOT VIMBAX_ROOT AND DEFINED ENV{VIMBAX_ROOT})
+    set(VIMBAX_ROOT "$ENV{VIMBAX_ROOT}" CACHE PATH
+        "Root of Vimba X installation" FORCE)
+endif()
+
+# Automatically detect the default Windows installation
+if(WIN32 AND NOT VIMBAX_ROOT)
+    if(EXISTS "C:/Program Files/Allied Vision/Vimba X/api/include")
+        set(VIMBAX_ROOT "C:/Program Files/Allied Vision/Vimba X"
+            CACHE PATH "Root of Vimba X installation" FORCE)
+    elseif(EXISTS "C:/Program Files/Allied Vision/VimbaX/api/include")
+        set(VIMBAX_ROOT "C:/Program Files/Allied Vision/VimbaX"
+            CACHE PATH "Root of Vimba X installation" FORCE)
+    endif()
 endif()
 
 message(STATUS "DEBUG: VIMBAX_ROOT='${VIMBAX_ROOT}'")
@@ -94,8 +106,10 @@ message(STATUS "DEBUG: CMAKE_PREFIX_PATH='${CMAKE_PREFIX_PATH}'")
 find_package (Threads REQUIRED)
 find_package(Ceres CONFIG REQUIRED)
 find_package(OpenCV CONFIG REQUIRED)
-set(Open3D_DIR "C:/Users/grein/Documents/libraries/open3d-devel-windows-amd64-0.19.0/CMake")
-find_package(Open3D REQUIRED)
+
+find_package(Open3D CONFIG REQUIRED)
+
+get_filename_component(Open3D_ROOT "${Open3D_DIR}" DIRECTORY)
 
 message(STATUS "Open3D_FOUND='${Open3D_FOUND}'")
 message(STATUS "Open3D_VERSION='${Open3D_VERSION}'")
@@ -117,16 +131,15 @@ message(STATUS "Open3D INTERFACE_LINK_LIBRARIES='${Open3D_LINK_LIBS}'")
 
 add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "C:/Users/grein/Documents/libraries/open3d-devel-windows-amd64-0.19.0/bin/Open3D.dll"
+        "${Open3D_ROOT}/bin/Open3D.dll"
         "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
 )
 
 add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "C:/Users/grein/Documents/libraries/open3d-devel-windows-amd64-0.19.0/bin/tbb12.dll"
+        "${Open3D_ROOT}/bin/tbb12.dll"
         "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
 )
-
 
 find_package(Boost CONFIG REQUIRED)
 
@@ -157,15 +170,7 @@ target_include_directories(${PROJECT_NAME}
 # This function will add a post-build steps to your target in order to copy all needed files (e.g. DLL's) to the output directory.
 #ids_peak_deploy(${PROJECT_NAME})
 
-# ---------------- Vimba X runtime deploy (ADD) ----------------
-if (WIN32 AND (NOT VIMBAX_ROOT OR VIMBAX_ROOT STREQUAL ""))
-    if (EXISTS "C:/Program Files/Allied Vision/Vimba X/api/include")
-        set(VIMBAX_ROOT "C:/Program Files/Allied Vision/Vimba X" CACHE PATH "" FORCE)
-    elseif (EXISTS "C:/Program Files/Allied Vision/VimbaX/api/include")
-        set(VIMBAX_ROOT "C:/Program Files/Allied Vision/VimbaX" CACHE PATH "" FORCE)
-    endif()
-endif()
-
+# ---------------- Vimba X runtime deploy ----------------
 # Copy VimbaX DLLs next to the executable so the app can start.
 if(EXISTS "${VIMBAX_VMBCPP_DLL}")
     add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD

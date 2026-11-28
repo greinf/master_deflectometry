@@ -29,8 +29,9 @@ vcpkg_installed/
 CMakeFiles/
 CMakeCache.txt
 cmake_install.cmake
+
+# Machine-specific CMake configuration
 CMakeUserPresets.json
-CMakePresets.json
 
 # Executables and build artifacts
 *.exe

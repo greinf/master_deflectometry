@@ -1,9 +1,6 @@
 {
   "default-registry": {
     "kind": "builtin",
-    "baseline": "HEAD"
-  },
-  "overlay-ports": [
-    "C:/Users/grein/Documents/libraries/vcpkg-overlays"
-  ]
+    "baseline": "b83a134447208c35f740e4b6faf1263b0d6e860e"
+  }
 }
