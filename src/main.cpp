@@ -86,69 +86,75 @@ static bool report(const fs::path& path, const MonoCalibrationResult& r,
 
 int main() {
 
-    std::filesystem::path path{ "C:/Users/grein/Desktop/Master/Project/deflectometrie/data/2026-11-05_DistortionCalibration_PBSmove/NoiseInfluecne_Fix_Coefficients.csv" };
-    std::vector<double> noise_level{ 0.0,  0.01, 0.05, 0.1, 0.2  };
-    /*std::vector<double> coefficients{ 0.1, 0.01, 0.001, 0.0001, 0.00001};
-    std::vector<double> coefficients{ -0.1, -0.01, -0.001 };*/
+    std::filesystem::path path{ "C:/Users/grein/Desktop/Master/Project/deflectometrie/data/2026-11-24_CeresCurv_Boundary[0.1-0.8]/NoiseInfluecne_Fix_Coefficients.csv" };
+    
     std::vector<DistortionCalibrationConfig> models(1);
 
-    std::size_t retry{ 100 };
+    auto protocolls = CameraCalibration::DistortionCalibrationProtocoll::readDistortionProtocoll(path);
+
+    auto protocolls_conv = CameraCalibration::DistortionCalibrationProtocoll::sort_for_converged(protocolls, true);
+
+    CameraCalibration::DistortionCalibrationProtocoll::sort_for_WorstRMS(protocolls_conv);
+
+    std::cout << **protocolls_conv.begin();
+
+    protocolls_conv.at(0)->visualize_lines({1000, 1000}, 1, 1);
+
+    // CameraCalibration::DistortionCalibrationProtocoll::analyse_WorstRMS(protocolls);
 
     models[0].fixK1 = false;
     models[0].fixK2 = false;
     models[0].fixK3 = false;
     models[0].fixTangent = false;
-
-   /* models[1].fixK1 = false;
-    models[1].fixK2 = true;
-    models[1].fixK3 = true;
-    models[1].fixTangent = false;*/
+    models[0].pointRefinement = false;
+    models[0].loss = DistortionCalibrationConfig::Loss_function::Curvature;
 
     std::random_device rd;
     DistortionCalibrationResult result{};
-    /*result.k1 = 0.01;
-    result.k2 = 0.02;
-    result.k3 = 0.015;
-    result.p1 = 0.02;
-    result.p2 = 0.02;
-    result.x_PBS = 0.0;
-    result.y_PBS = 0.0;*/
 
-    result.k1 = 0.010804;
-    result.k2 = -0.00672576;
-    result.k3 = 0.00229186;
-    result.p1 = 0.0219717;
-    result.p2 = 0.0208791;
-    result.x_PBS = -0.33036;
-    result.y_PBS = -0.371504;
+    /*result.k1 = -0.00120987;
+    result.k2 = -0.0041252;
+    result.k3 = 0.00460893;
+    result.p1 = 0.0211899;
+    result.p2 = 0.0212835;
+    result.x_PBS = 0.248721;
+    result.y_PBS = 0.252693;
 
     CameraCalibration::_gtData_Analyse gt{};
+    gt.loss = DistortionCalibrationConfig::Loss_function::Triangle_Area;
+    gt.calculate_residuals = true;
     gt.k1 = 0.01;
-    gt.k2 = 0.02;
+    gt.k2 = -0.02;
     gt.k3 = 0.015;
     gt.p1 = 0.02;
     gt.p2 = 0.02;
     gt.x_PBS = 0.0;
     gt.y_PBS = 0.0;
-    gt.noise = 1.46;
+    gt.noise = 1.9;*/
 
+   /* std::vector<double> res;
     CameraCalibration::analyseDistortionResults(
         gt,
         result,
         true,
-        { 20, 20 },
-        false
-    );
-    
-    /*for (const auto& calib_config : models) {
-        for (double noise = 0.0; noise < 5.0; noise += 0.01) {
+        res,
+        { 20, 20 }       
+    );*/
+
+    std::size_t retry{ 100 };
+
+    for (const auto& calib_config : models) {
+        for (double noise = 0.0; noise < 3.0; noise += 0.05) {
             for (std::size_t i = 0; i < retry; ++i) {
                 CameraCalibration::_TestDistortionCalibrationConfig config{};
-                config.x_PBS = 0.01;
-                config.y_PBS = 0.01;
-                config.lineParameters.points_on_line = 20;
-                config.lineParameters.offset = { -0.8, -0.6, -0.4, 0.4, 0.6, 0.8 };
-                config.lineParameters.angles = { 0.0, CV_PI / 4.0, CV_PI / 2.0, CV_PI * 3.0 / 4.0 };
+                config.x_PBS = 0.2;
+                config.y_PBS = 0.2;
+                config.lineParameters.points_on_line = 10;
+                config.lineParameters.offset = 
+                    { -0.8, -0.6, -0.4, -0.3, -0.1, 0.1, 0.3, 0.4, 0.6, 0.8 };
+                config.lineParameters.angles = { 0.0, CV_PI / 4.0, CV_PI / 2.0, CV_PI * 3.0 / 4.0};
+                config.lineParameters.image_boundaries.first = 0.9;
+                config.lineParameters.image_boundaries.second = 0.9;
                 config.add_noise = true;
                 config.stddev_noise = noise;
                 config.seed_Random = (static_cast<std::uint64_t>(rd()) << 32) | rd();
@@ -158,11 +164,12 @@ int main() {
                 config.p1 = 0.02;
                 config.p2 = 0.02;
                 config.save = true;
-
+                
                 CameraCalibration::_TestDistortionCalibration(config, calib_config, path);
             }
         }
-    }*/
+    }
+
     //try {
     //    // EDIT THIS ONE PATH. Each run creates a NEW subdirectory.
     //    const fs::path root = R"(C:\Users\grein\Desktop\SyntheticCalibration_50mm)";
