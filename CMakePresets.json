@@ -26,6 +26,7 @@
     },
     {
       "name": "x64-windows-debug",
+      "hidden" : true,
       "displayName": "x64 Debug (vcpkg)",
       "inherits": "windows-base",
       "binaryDir": "${sourceDir}/out/build/x64-Debug",
@@ -36,6 +37,7 @@
     },
     {
       "name": "x64-windows-release",
+      "hidden": true,
       "displayName": "x64 Release (vcpkg)",
       "inherits": "windows-base",
       "binaryDir": "${sourceDir}/out/build/x64-Release",
@@ -46,6 +48,7 @@
     },
     {
       "name": "x64-windows-relwithdebinfo",
+      "hidden": true,
       "displayName": "x64 RelWithDebInfo (vcpkg)",
       "inherits": "windows-base",
       "binaryDir": "${sourceDir}/out/build/x64-RelWithDebInfo",

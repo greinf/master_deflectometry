@@ -86,11 +86,11 @@ static bool report(const fs::path& path, const MonoCalibrationResult& r,
 
 int main() {
 
-    std::filesystem::path path{ "C:/Users/grein/Desktop/Master/Project/deflectometrie/data/2026-11-24_CeresCurv_Boundary[0.1-0.8]/NoiseInfluecne_Fix_Coefficients.csv" };
+    std::filesystem::path path{ "C:/Users/Guido/Desktop/Master/Project/deflectometrie/data/2026-11-29_CeresTri_Boundary_Guess[0.1-0.9]/NoiseInfluecne_Fix_Coefficients.csv" };
     
     std::vector<DistortionCalibrationConfig> models(1);
 
-    auto protocolls = CameraCalibration::DistortionCalibrationProtocoll::readDistortionProtocoll(path);
+    /*auto protocolls = CameraCalibration::DistortionCalibrationProtocoll::readDistortionProtocoll(path);
 
     auto protocolls_conv = CameraCalibration::DistortionCalibrationProtocoll::sort_for_converged(protocolls, true);
 
@@ -98,16 +98,23 @@ int main() {
 
     std::cout << **protocolls_conv.begin();
 
-    protocolls_conv.at(0)->visualize_lines({1000, 1000}, 1, 1);
+    protocolls_conv.at(0)->visualize_lines({1000, 1000}, true);*/
 
     // CameraCalibration::DistortionCalibrationProtocoll::analyse_WorstRMS(protocolls);
 
-    models[0].fixK1 = false;
-    models[0].fixK2 = false;
-    models[0].fixK3 = false;
-    models[0].fixTangent = false;
-    models[0].pointRefinement = false;
-    models[0].loss = DistortionCalibrationConfig::Loss_function::Curvature;
+	DistortionCalibrationConfig config{};
+	config.fixK1 = false;
+	config.fixK2 = false;
+	config.fixK3 = false;
+	config.fixTangent = false;
+    config.pointRefinement = false;
+	config.loss = DistortionCalibrationConfig::Loss_function::Triangle_Area;
+	config.useInitialPBS_Guess = true;
+	config.damping_guess[DistortionCalibrationConfig::PBS_X_Guess] = 0.1;
+	config.initial_guess[DistortionCalibrationConfig::PBS_X_Guess] = -0.200;
+	config.initial_guess[DistortionCalibrationConfig::PBS_Y_Guess] = -0.200;
+    
+	models[0] = config;
 
     std::random_device rd;
     DistortionCalibrationResult result{};

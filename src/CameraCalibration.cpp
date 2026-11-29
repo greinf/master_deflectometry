@@ -396,6 +396,8 @@ namespace {
 
         // Fixed internal layout, independent of the number of active coefficients.
         enum Parameter { K1, K2, K3, P1, P2, PBS_X, PBS_Y, ParameterCount };
+        
+        using Guess = DistortionCalibrationConfig::InitialGuess;
 
         inline bool finiteScalar(double x) { return std::isfinite(x); }
 
@@ -473,6 +475,17 @@ namespace {
                 residual[0] = correction[0];
                 residual[1] = correction[1];
                 return finiteScalar(residual[0]) && finiteScalar(residual[1]);
+            }
+        };
+
+        struct PBS_Initial_Guess {
+            const double* initial_guess;
+            const double* damping;
+            template<typename T>
+            bool operator()(const T* const parameters, T* residual) const {
+                residual[0] = *damping * (parameters[PBS_X] - T(initial_guess[PBS_X]));
+				residual[1] = *damping * (parameters[PBS_Y] - T(initial_guess[PBS_Y]));
+				return finiteScalar(residual[0]) && finiteScalar(residual[1]);
             }
         };
 
@@ -688,6 +701,7 @@ DistortionCalibrationResult CameraCalibration::DistortionCalibration(
                 return evaluate(parameters, static_cast<const T*>(nullptr),
                     static_cast<const T*>(nullptr), static_cast<const T*>(nullptr), residual);
             }*/
+
             if (!functor(parameters.data(), &initial_residual))
                 throw std::runtime_error("Invalid initial model evaluation");
             residual_functions.push_back(functor);
@@ -720,6 +734,15 @@ DistortionCalibrationResult CameraCalibration::DistortionCalibration(
         problem.SetManifold(parameters.data(),
             new ceres::SubsetManifold(ParameterCount, fixed));
 
+	// We add the initial guess for the PBS parameters if available and point refinement is not used
+	if (!config.pointRefinement && config.useInitialPBS_Guess)
+		problem.AddResidualBlock(
+			new ceres::AutoDiffCostFunction<PBS_Initial_Guess, 2, DistortionCalibrationConfig::InitialGuessCount>(
+				new PBS_Initial_Guess{ 
+                    config.initial_guess.data(),
+                    &config.damping_guess.data()[DistortionCalibrationConfig::PBS_X_Guess]}),
+			nullptr, parameters.data());
+		
     ceres::Solver::Options options;
     options.minimizer_type = ceres::TRUST_REGION;
     options.trust_region_strategy_type = ceres::LEVENBERG_MARQUARDT;
@@ -731,13 +754,14 @@ DistortionCalibrationResult CameraCalibration::DistortionCalibration(
     options.function_tolerance = 1e-12;
     options.gradient_tolerance = 1e-11;
     options.parameter_tolerance = 1e-12;
-    options.num_threads = 1;
+    options.num_threads = 5;
     options.minimizer_progress_to_stdout = false;
     options.logging_type = ceres::SILENT;
 
     ceres::Solver::Summary summary;
     std::size_t total_iterations = 0;
     if (config.pointRefinement) {
+		if (config.useInitialPBS_Guess) throw std::invalid_argument("Initial PBS guess is not supported with point refinement");
         solveRefined(parameters, corrections, residual_functions, triples, fixed,
             options, summary, total_iterations);
     }
@@ -2075,6 +2099,7 @@ void CameraCalibration::DistortionCalibrationProtocoll::pointCreation()
     }
 }
 
+
 void CameraCalibration::_TestDistortionCalibration(
     _TestDistortionCalibrationConfig& config_test,
     const DistortionCalibrationConfig& config,
@@ -2915,7 +2940,9 @@ void CameraCalibration::DistortionCalibrationProtocoll::visualize_lines(
         cv::Mat& img,
         cv::Scalar scalar = cv::Scalar(0, 0, 255)) -> void
         {
-            cv::drawMarker(img, sz, scalar);
+            cv::Point scaled(-sz.x*(img.cols/2.0) + img.cols/2.0,
+                -sz.y*(img.rows/2.0) + img.rows/2.0);
+            cv::drawMarker(img, scaled, scalar);
         };
 
 
@@ -2961,6 +2988,7 @@ void CameraCalibration::DistortionCalibrationProtocoll::visualize_lines(
 
     
     draw_picture(gt_Pts, image_scaling, n_th_line, LinePattern);
+
     draw_picture(dist_Pts, image_scaling, n_th_line, GroundTruth);
     if (visualize_principal_p) markprincipalPoint(offsetGT, GroundTruth);
     draw_picture(groundTruthUndistorted_GT, image_scaling, n_th_line, GroundTruthUndistGT);
@@ -3014,24 +3042,31 @@ void CameraCalibration::DistortionCalibrationProtocoll::visualize_lines(
 
     cv::Mat OverlayWithoutNoise = overlay_pictures(
         GroundTruthUndistGT, GroundTruthUndistAlgo);
+    if (visualize_principal_p) {
+		markprincipalPoint(offsetGT, OverlayWithoutNoise, cv::Scalar(0, 255, 0));
+		markprincipalPoint(offsetAlgo, OverlayWithoutNoise, cv::Scalar(0, 0, 255));
+    }
     cv::Mat OverlayWithNoise = overlay_pictures(
         SimulatedCameraImageUndistGT, SimulatedCameraImageUndistAlgo);
+    if (visualize_principal_p) {
+        markprincipalPoint(offsetGT, OverlayWithoutNoise, cv::Scalar(0, 255, 0));
+        markprincipalPoint(offsetAlgo, OverlayWithoutNoise, cv::Scalar(0, 0, 255));
+    }
 
     cv::namedWindow("Overlay without noise: GT green / Algo red", cv::WINDOW_NORMAL);
     cv::namedWindow("Overlay with noise: GT green / Algo red", cv::WINDOW_NORMAL);
     cv::imshow("Overlay without noise: GT green / Algo red", OverlayWithoutNoise);
     cv::imshow("Overlay with noise: GT green / Algo red", OverlayWithNoise);
 
-    const std::string parent_path{ "C:/Users/grein/Desktop/Master/Project/deflectometrie/data/2026-11-24_CeresCurv_Boundary[0.1-0.8]/" };
-
-    cv::waitKey(0);
-    cv::destroyAllWindows();
-
+    /*const std::string parent_path{ "C:/Users/grein/Desktop/Master/Project/deflectometrie/data/2026-11-24_CeresCurv_Boundary[0.1-0.8]/" };
     cv::imwrite(parent_path + "LinePattern.png", LinePattern);
     cv::imwrite(parent_path + "GroundTruth.png", GroundTruth);
     cv::imwrite(parent_path + "SimulatedCameraImage.png", SimulatedCameraImage);
     cv::imwrite(parent_path + "OverlayWithoutNoise-GT_Green-Algo_Red.png", OverlayWithoutNoise);
-    cv::imwrite(parent_path + "OverlayWithNoise-GT_Green-Algo_Red.png", OverlayWithNoise);
+    cv::imwrite(parent_path + "OverlayWithNoise-GT_Green-Algo_Red.png", OverlayWithNoise);*/
+
+    cv::waitKey(0);
+    cv::destroyAllWindows();
 }
 
 CameraCalibration::GeometryByDeflaringResult CameraCalibration::GeometryByDeflaring(
@@ -3056,9 +3091,389 @@ CameraCalibration::GeometryByDeflaringResult CameraCalibration::GeometryByDeflar
     //        })) throw std::invalid_argument("Container Data corrupted");
     //}
 
-
     return {};
+}
 
+// Distortion Calibration Config
+// Validity Check for additional Guess Parameters must be extended in the future if more parameters are added
+[[nodiscard]] bool DistortionCalibrationConfig::valid() const {
+    if (fixK1 == true && (fixK2 == false || fixK3 == false))
+        return false;
+    if (fixK2 == true && fixK3 == false)
+        return false;
+    if (fixK1 && fixK2 && fixK3 && !fixTangent) {
+        std::cout << "WARNING: ONLY TANGENTIAL DISTORTION ESTIMATION " << std::endl;
+    }
+	if (fixK1 && fixK2 && fixK3 && fixTangent) {
+		std::cout << "WARNING: NO DISTORTION ESTIMATION " << std::endl;
+    };
+	if (useInitialPBS_Guess && 
+        !std::isfinite(initial_guess.data()[DistortionCalibrationConfig::PBS_X_Guess]) && 
+        !(initial_guess.data()[DistortionCalibrationConfig::PBS_X_Guess] > 0.0) &&
+        !std::isfinite(initial_guess.data()[DistortionCalibrationConfig::PBS_Y_Guess]) &&
+        !(initial_guess.data()[DistortionCalibrationConfig::PBS_Y_Guess] > 0.0)) 
+    {
+		std::cout << "WARNING: USE INITIAL PBS GUESS IS TRUE BUT THE INITIAL VALUES ARE NOT FINITE" << std::endl;
+        return false;
+	}
+    return true;
+}
+
+[[nodiscard]] std::size_t DistortionCalibrationConfig::n_radial_coefficients() const {
+    if (!valid()) throw std::runtime_error("Invalid distortion Calib Config");
+    if (!fixK3) return 3;
+    if (!fixK2) return 2;
+    if (!fixK1) return 1;
+    if (fixK1) return 0;
+
+    throw std::runtime_error("Invalid distortion Calib Config");
+    return {};
+}
+
+[[nodiscard]] std::size_t DistortionCalibrationConfig::n_tangential_coefficients() const {
+    if (fixTangent) return 0;
+    return 2;
+}
+
+[[nodiscard]] int DistortionCalibrationConfig::n_parameters() const {
+    int n{};
+    if (!fixK1) ++n;
+    if (!fixK2) ++n;
+    if (!fixK3) ++n;
+    if (fixTangent) n += 2;
+    if (pointRefinement) n += 6;
+    return n;
+}
+
+bool CameraCalibration::_TestDistortionCalibrationConfig::LineParameters::valid() const {
+    if (points_on_line < 3) return false;
+    if (std::any_of(angles.begin(), angles.end(), [](const auto& val) -> bool {
+        return val > CV_PI || val < 0;
+        })) return false;
+    if (std::any_of(offset.begin(), offset.end(), [](const auto& val) -> bool {
+        return std::abs(static_cast<double>(val)) > 1.0;
+        })) return false;
+    if (std::abs(image_boundaries.first) > 1 || std::abs(image_boundaries.second) > 1)
+        return false;
+    return true;
+}
+
+void CameraCalibration::addNoise(
+    std::vector<std::vector<cv::Point2f>>& chessboardCorners,
+    std::pair<double, double> noise_boundaries,
+    std::uint32_t seed)
+{
+    if (!std::isfinite(noise_boundaries.first) ||
+        !std::isfinite(noise_boundaries.second) ||
+        noise_boundaries.first > noise_boundaries.second)
+        throw std::invalid_argument("Invalid noise interval");
+    auto dist = std::uniform_real_distribution(noise_boundaries.first, noise_boundaries.second);
+    auto generator = std::mt19937(seed);
+
+    for (auto& corner_batch : chessboardCorners) {
+        for (auto& corner : corner_batch) {
+            corner += cv::Point2f{
+                static_cast<float>(dist(generator)),
+                static_cast<float>(dist(generator))
+            };
+        }
+    }
+    return;
+}
+
+std::ostream& operator<<(std::ostream& os, const CameraCalibration::DistortionCalibrationProtocoll& prot)
+{
+    const auto& gt = prot.config_data;
+    const auto& res = prot.result;
+
+    const double gt_cost = gt.residual_GT.empty() ? 0.0 : gt.residual_GT.dot(gt.residual_GT);
+    const double res_cost = res.residual.empty() ? 0.0 : res.residual.dot(res.residual);
+
+    // Vorzeichen-Angleichung analog zu saveDistortionProtocoll
+    const double res_x_pbs = -res.x_PBS;
+    const double res_y_pbs = -res.y_PBS;
+
+    // Stream-Formatierung sichern und am Ende wiederherstellen
+    const auto old_flags = os.flags();
+    const auto old_prec = os.precision();
+    os << std::scientific << std::setprecision(6);
+
+    os << "GT   | k1: " << gt.k1 << ", k2: " << gt.k2 << ", k3: " << gt.k3
+        << ", p1: " << gt.p1 << ", p2: " << gt.p2
+        << ", x_PBS: " << gt.x_PBS << ", y_PBS: " << gt.y_PBS
+        << ", cost: " << gt_cost << '\n';
+
+    os << "DET  | k1: " << res.k1 << ", k2: " << res.k2 << ", k3: " << res.k3
+        << ", p1: " << res.p1 << ", p2: " << res.p2
+        << ", x_PBS: " << res_x_pbs << ", y_PBS: " << res_y_pbs
+        << ", cost: " << res_cost
+        << " (converged: " << (res.converged ? "true" : "false") << ")\n";
+
+    os << "DIFF | k1: " << (res.k1 - gt.k1) << ", k2: " << (res.k2 - gt.k2) << ", k3: " << (res.k3 - gt.k3)
+        << ", p1: " << (res.p1 - gt.p1) << ", p2: " << (res.p2 - gt.p2)
+        << ", x_PBS: " << (res_x_pbs - gt.x_PBS) << ", y_PBS: " << (res_y_pbs - gt.y_PBS)
+        << ", cost: " << (res_cost - gt_cost);
+
+    os.flags(old_flags);
+    os.precision(old_prec);
+
+    return os;
 }
 
 
+bool CameraCalibration::DistortionCalibrationProtocoll::saveDistortionProtocoll(
+    const std::filesystem::path& path,
+    const bool save_point_corrections)
+{
+    std::filesystem::path save_path = path;
+    if (!save_path.has_extension())
+        save_path += ".csv";
+
+    try {
+        // Ensure parent directory exists
+        if (!std::filesystem::create_directories(save_path.parent_path()) && save_path.parent_path().empty()) {
+            std::cout << "Creating files failed: Abort " << std::endl;
+            return false;
+        }
+
+        bool file_exists = std::filesystem::exists(save_path);
+
+        std::ofstream file(save_path, std::ios::out | std::ios::app);
+        if (!file.is_open()) return false;
+
+        file.precision(std::numeric_limits<double>::max_digits10);
+
+        // Write header only if file is newly created
+        if (!file_exists) {
+            file << "timestamp,"
+                << "gt_k1,gt_k2,gt_k3,gt_p1,gt_p2,gt_xPBS,gt_yPBS,gt_cost,"
+                << "points_per_line,offset,boundaries,angles,noise_std_dev,converged,"
+                << "res_k1,res_k2,res_k3,res_p1,res_p2,res_X_PBS,res_Y_PBS,cost, seed_Pt\n";
+        }
+
+        // Get current timestamp
+        std::time_t now = std::time(nullptr);
+        char time_buf[32];
+        std::strftime(time_buf, sizeof(time_buf), "%Y-%m-%d %H:%M:%S", std::localtime(&now));
+
+        double gt_residual{ config_data.residual_GT.dot(config_data.residual_GT) };
+        double real_residual{ result.residual.dot(result.residual) };
+
+        // Write summary row
+        file << time_buf << ","
+            << config_data.k1 << "," << config_data.k2 << "," << config_data.k3 << "," << config_data.p1 << "," << config_data.p2 << ","
+            << config_data.x_PBS << "," << config_data.y_PBS << "," << gt_residual << ","
+            << config_data.lineParameters.points_on_line << ",";
+        for (const auto& offset : config_data.lineParameters.offset)
+            file << offset << " ";
+        file << ',';
+        file << config_data.lineParameters.image_boundaries.first << ',';
+        for (const auto& ang : config_data.lineParameters.angles)
+            file << ang << " ";
+        file << ','
+            << config_data.stddev_noise << "," << result.converged << ',';
+        if (std::isnan(result.k1)) file << "NaN";
+        else file << result.k1;
+        file << ',';
+        if (std::isnan(result.k2)) file << "NaN";
+        else file << result.k2;
+        file << ',';
+        if (std::isnan(result.k3)) file << "NaN";
+        else file << result.k3;
+        file << ',';
+        if (std::isnan(result.p1)) file << "NaN";
+        else file << result.p1;
+        file << ',';
+        if (std::isnan(result.p2)) file << "NaN";
+        else file << result.p2;
+        file << ',';
+        file << -result.x_PBS << ',' << -result.y_PBS << "," << real_residual << "," << config_data.seed_Random;
+
+        // If point corrections need to be saved, write them to a separate companion file
+        if (save_point_corrections && !result.point_refine.point_corrections.empty()) {
+            std::filesystem::path pc_path = save_path;
+            pc_path.replace_extension("");
+            std::string pc_filename = pc_path.string() + "_point_corrections.csv";
+
+            std::ofstream pc_file(pc_filename, std::ios::out);
+            if (pc_file.is_open()) {
+                pc_file << "x,y\n";
+                for (int row = 0; row < result.point_refine.point_corrections.rows; row += 2) {
+                    pc_file << result.point_refine.point_corrections.ptr<double>(row, 0) << ','
+                        << result.point_refine.point_corrections.ptr<double>(row + 1, 0) << "\n";
+                }
+                pc_file.close();
+            }
+        }
+        file << '\n';
+        file.close();
+
+        return true;
+    }
+    catch (const std::exception& e) {
+        std::cout << e.what() << std::endl;
+        return false;
+    }
+}
+
+std::vector<std::shared_ptr<CameraCalibration::DistortionCalibrationProtocoll>>
+CameraCalibration::DistortionCalibrationProtocoll::readDistortionProtocoll(const std::filesystem::path& path)
+{
+    std::filesystem::path load_path = path;
+    if (!load_path.has_extension())
+        load_path += ".csv";
+
+    std::ifstream file(load_path);
+    if (!file.is_open())
+        throw std::runtime_error(
+            "Cannot open protocol file: " + load_path.string());
+
+    std::vector<std::shared_ptr<DistortionCalibrationProtocoll>> protocols;
+
+    // Parse a complete numeric field, including "NaN".
+    const auto readDouble = [](const std::string& text) -> double {
+        std::istringstream stream(text);
+        std::string token;
+        if (!(stream >> token))
+            throw std::runtime_error("Empty numeric field");
+
+        std::size_t consumed = 0;
+        // stod discard leading whitespace and read in first not ws charakters. 
+        const double value = std::stod(token, &consumed);
+        // discard following whitespace 
+        stream >> std::ws;
+        if (consumed != token.size() || !stream.eof())
+            throw std::runtime_error("Invalid numeric field: " + text);
+
+        return value;
+        };
+
+    // For integer fields, including a potentially large random seed.
+    const auto readInteger = [](const std::string& text, auto& value) {
+        std::istringstream stream(text);
+        if (!(stream >> value))
+            throw std::runtime_error("Invalid integer field: " + text);
+
+        stream >> std::ws;
+        if (!stream.eof())
+            throw std::runtime_error("Invalid integer field: " + text);
+        };
+
+    // Offsets and angles are space-separated within a CSV field.
+    const auto readList = [](const std::string& text, auto& values) {
+        using Container = std::decay_t<decltype(values)>;
+        using Value = typename Container::value_type;
+
+        values.clear();
+        std::istringstream stream(text);
+
+        while (true) {
+            stream >> std::ws;
+            if (stream.eof())
+                break;
+
+            Value value{};
+            if (!(stream >> value))
+                throw std::runtime_error("Invalid list field: " + text);
+
+            values.push_back(value);
+        }
+        };
+
+    const auto restoreCost = [](double cost, cv::Mat& residual) {
+        if (cost < 0.0)
+            throw std::runtime_error("Negative squared residual");
+
+        residual = (cv::Mat_<double>(1, 1) << std::sqrt(cost));
+        };
+
+    std::string line;
+
+    // Skip header.
+    if (!std::getline(file, line))
+        return protocols;
+
+    std::size_t line_number = 1;
+
+    while (std::getline(file, line)) {
+        ++line_number;
+
+        // If the first occurence characters that are NOT \t \r (as singular characters not a string),
+        // is the end of the file. The file (line here) was empty and we can continue
+        if (line.find_first_not_of(" \t\r") == std::string::npos)
+            continue;
+
+        try {
+            std::vector<std::string> columns;
+            std::istringstream row(line);
+            std::string field;
+
+            while (std::getline(row, field, ','))
+                columns.push_back(field);
+
+            if (columns.size() != 24)
+                throw std::runtime_error(
+                    "Expected 24 columns, got " +
+                    std::to_string(columns.size()));
+
+            auto protocol =
+                std::make_shared<DistortionCalibrationProtocoll>();
+
+            auto& config = protocol->config_data;
+            auto& result = protocol->result;
+
+            // Column 0 contains the timestamp.
+            config.k1 = readDouble(columns[1]);
+            config.k2 = readDouble(columns[2]);
+            config.k3 = readDouble(columns[3]);
+            config.p1 = readDouble(columns[4]);
+            config.p2 = readDouble(columns[5]);
+            config.x_PBS = readDouble(columns[6]);
+            config.y_PBS = readDouble(columns[7]);
+
+            restoreCost(readDouble(columns[8]), config.residual_GT);
+
+            readInteger(columns[9], config.lineParameters.points_on_line);
+            readList(columns[10], config.lineParameters.offset);
+            config.lineParameters.image_boundaries.first = readDouble(columns[11]);
+            config.lineParameters.image_boundaries.second = config.lineParameters.image_boundaries.first;
+
+            readList(columns[12], config.lineParameters.angles);
+
+            config.stddev_noise = readDouble(columns[13]);
+
+            int converged = 0;
+            readInteger(columns[14], converged);
+            if (converged != 0 && converged != 1)
+                throw std::runtime_error("Expected converged to be 0 or 1");
+            result.converged = (converged != 0);
+
+            result.k1 = readDouble(columns[15]);
+            result.k2 = readDouble(columns[16]);
+            result.k3 = readDouble(columns[17]);
+            result.p1 = readDouble(columns[18]);
+            result.p2 = readDouble(columns[19]);
+
+            // The writer saves -result.x_PBS and -result.y_PBS.
+            result.x_PBS = -readDouble(columns[20]);
+            result.y_PBS = -readDouble(columns[21]);
+
+            restoreCost(readDouble(columns[22]), result.residual);
+            readInteger(columns[23], config.seed_Random);
+
+            protocols.push_back(std::move(protocol));
+        }
+        catch (const std::exception& e) {
+            throw std::runtime_error(
+                "Error reading " + load_path.string() +
+                ", line " + std::to_string(line_number) +
+                ": " + e.what());
+        }
+    }
+
+    if (file.bad())
+        throw std::runtime_error(
+            "Error reading protocol file: " + load_path.string());
+
+    return protocols;
+}

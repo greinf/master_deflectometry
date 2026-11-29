@@ -172,15 +172,19 @@ target_include_directories(${PROJECT_NAME}
 
 # ---------------- Vimba X runtime deploy ----------------
 # Copy VimbaX DLLs next to the executable so the app can start.
-if(EXISTS "${VIMBAX_VMBCPP_DLL}")
+# Deploy additional GenICam runtime dependencies
+file(GLOB VIMBAX_GENICAM_DLLS CONFIGURE_DEPENDS
+    "${VIMBAX_BIN_DIR}/*_AVT.dll"
+)
+
+foreach(DLL IN LISTS VIMBAX_GENICAM_DLLS)
     add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${VIMBAX_VMBCPP_DLL}"
+            "${DLL}"
             "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
+        VERBATIM
     )
-else()
-    message(WARNING "VimbaX: ${VIMBAX_VMBCPP_DLL} not found. App may fail at runtime unless PATH contains VimbaX/bin.")
-endif()
+endforeach()
 
 if(EXISTS "${VIMBAX_VMBC_DLL}")
     add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
