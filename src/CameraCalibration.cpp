@@ -2729,6 +2729,7 @@ std::vector<double> CameraCalibration::calculateResiduals(
 
 void CameraCalibration::DistortionCalibrationProtocoll::visualize_lines(
     const cv::Size& sz,
+    const std::string& parent_path,
     const bool visualize_principal_p,
     const std::size_t n_th_line,
     const float& image_scaling) 
@@ -3049,8 +3050,8 @@ void CameraCalibration::DistortionCalibrationProtocoll::visualize_lines(
     cv::Mat OverlayWithNoise = overlay_pictures(
         SimulatedCameraImageUndistGT, SimulatedCameraImageUndistAlgo);
     if (visualize_principal_p) {
-        markprincipalPoint(offsetGT, OverlayWithoutNoise, cv::Scalar(0, 255, 0));
-        markprincipalPoint(offsetAlgo, OverlayWithoutNoise, cv::Scalar(0, 0, 255));
+        markprincipalPoint(offsetGT, OverlayWithNoise, cv::Scalar(0, 255, 0));
+        markprincipalPoint(offsetAlgo, OverlayWithNoise, cv::Scalar(0, 0, 255));
     }
 
     cv::namedWindow("Overlay without noise: GT green / Algo red", cv::WINDOW_NORMAL);
@@ -3058,12 +3059,12 @@ void CameraCalibration::DistortionCalibrationProtocoll::visualize_lines(
     cv::imshow("Overlay without noise: GT green / Algo red", OverlayWithoutNoise);
     cv::imshow("Overlay with noise: GT green / Algo red", OverlayWithNoise);
 
-    /*const std::string parent_path{ "C:/Users/grein/Desktop/Master/Project/deflectometrie/data/2026-11-24_CeresCurv_Boundary[0.1-0.8]/" };
-    cv::imwrite(parent_path + "LinePattern.png", LinePattern);
-    cv::imwrite(parent_path + "GroundTruth.png", GroundTruth);
-    cv::imwrite(parent_path + "SimulatedCameraImage.png", SimulatedCameraImage);
-    cv::imwrite(parent_path + "OverlayWithoutNoise-GT_Green-Algo_Red.png", OverlayWithoutNoise);
-    cv::imwrite(parent_path + "OverlayWithNoise-GT_Green-Algo_Red.png", OverlayWithNoise);*/
+    //const std::string parent_path{ "C:/Users/grein/Desktop/Master/Project/deflectometrie/data/2026-11-29_CeresTri_Boundary_Guess[0.1-0.8]/" };
+    cv::imwrite(parent_path + "/LinePattern.png", LinePattern);
+    cv::imwrite(parent_path + "/GroundTruth.png", GroundTruth);
+    cv::imwrite(parent_path + "/SimulatedCameraImage.png", SimulatedCameraImage);
+    cv::imwrite(parent_path + "/OverlayWithoutNoise-GT_Green-Algo_Red.png", OverlayWithoutNoise);
+    cv::imwrite(parent_path + "/OverlayWithNoise-GT_Green-Algo_Red.png", OverlayWithNoise);
 
     cv::waitKey(0);
     cv::destroyAllWindows();

@@ -86,11 +86,11 @@ static bool report(const fs::path& path, const MonoCalibrationResult& r,
 
 int main() {
 
-    std::filesystem::path path{ "C:/Users/Guido/Desktop/Master/Project/deflectometrie/data/2026-11-29_CeresTri_Boundary_Guess[0.1-0.9]/NoiseInfluecne_Fix_Coefficients.csv" };
+    std::filesystem::path path{ "C:/Users/grein/Desktop/Master/Project/deflectometrie/data/2026-11-29_CeresTri_Boundary_Guess[0.1-0.9]/NoiseInfluecne_Fix_Coefficients.csv" };
     
     std::vector<DistortionCalibrationConfig> models(1);
 
-    /*auto protocolls = CameraCalibration::DistortionCalibrationProtocoll::readDistortionProtocoll(path);
+    auto protocolls = CameraCalibration::DistortionCalibrationProtocoll::readDistortionProtocoll(path);
 
     auto protocolls_conv = CameraCalibration::DistortionCalibrationProtocoll::sort_for_converged(protocolls, true);
 
@@ -98,7 +98,7 @@ int main() {
 
     std::cout << **protocolls_conv.begin();
 
-    protocolls_conv.at(0)->visualize_lines({1000, 1000}, true);*/
+    protocolls_conv.at(0)->visualize_lines({1000, 1000}, path.parent_path().string(), true);
 
     // CameraCalibration::DistortionCalibrationProtocoll::analyse_WorstRMS(protocolls);
 

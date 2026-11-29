@@ -241,6 +241,7 @@ public:
         // n_th_point denotes how many lines of a given line are visualized
         void visualize_lines(
             const cv::Size& pixel_sz,
+            const std::string& parent_path,
             const bool visualize_principal_p = true,
             const std::size_t n_th_line = 1,
             const float& image_scaling = 1.0
