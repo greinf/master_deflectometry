@@ -3070,31 +3070,6 @@ void CameraCalibration::DistortionCalibrationProtocoll::visualize_lines(
     cv::destroyAllWindows();
 }
 
-CameraCalibration::GeometryByDeflaringResult CameraCalibration::GeometryByDeflaring(
-    const std::vector<std::pair<cv::Mat, cv::Mat>>& data,
-    const GeometryByDeflaringConfig& config
-)
-{
-    //if (!config.valid())
-    //    throw std::invalid_argument("Config holds corrupted data");
-
-    //// Check Input Data All input picture Must be not empty with the same size and same datatype
-    //{
-    //    const auto& example = data.begin();
-    //    if (example == data.end()) throw std::invalid_argument("Empty Vector given");
-    //    if (example->first.empty() || example->second.empty()) throw std::invalid_argument("Empty Images");
-    //    if (!std::all_of(data.begin(), data.end(), [&example](const auto& element) {
-    //        if (example->first.type() != element->first.type() ||
-    //            example->second.type() != element->second.type()) return false;
-    //        if (example->first.size() != element->first.size() ||
-    //            example->second.size() != element->second.size()) return false;
-    //        return true;
-    //        })) throw std::invalid_argument("Container Data corrupted");
-    //}
-
-    return {};
-}
-
 // Distortion Calibration Config
 // Validity Check for additional Guess Parameters must be extended in the future if more parameters are added
 [[nodiscard]] bool DistortionCalibrationConfig::valid() const {

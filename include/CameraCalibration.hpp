@@ -287,25 +287,6 @@ public:
         const std::vector<std::vector<cv::Point2d>>& imagePts,
         const DistortionCalibrationConfig& config);
 
-
-    struct GeometryByDeflaringConfig {
-        // placeholder for later Tests
-        bool valid() const {
-            return true;
-        }
-    };
-
-    struct GeometryByDeflaringResult {
-        cv::Point2d point_of_best_Symmetry{};
-        double stdv {std::numeric_limits<double>::quiet_NaN()};
-        std::vector<cv::Point2d> point_of_best_Symmetry_per_Image{};
-    };
-
-    [[nodiscard]] static GeometryByDeflaringResult GeometryByDeflaring(
-        const std::vector<std::pair<cv::Mat, cv::Mat>>& data,
-        const GeometryByDeflaringConfig& config
-    );
-
     [[nodiscard]] static MonoCalibrationResult calibrateMonoSyn(
         const std::vector<std::vector<cv::Point2f>>& chessboardCorners,
         const CalibrationConfig& config,

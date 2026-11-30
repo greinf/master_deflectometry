@@ -85,7 +85,7 @@ add_executable (${PROJECT_NAME}
     "src/CameraSimulation.cpp" 
     "src/CameraCalibration.cpp" 
     "src/GeometricCalibration.cpp" 
-    "src/PSF.cpp")
+    "src/PSF.cpp" "src/GeometryByDeflaring.cpp")
 
 
 #Debug 
