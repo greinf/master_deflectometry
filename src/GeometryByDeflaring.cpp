@@ -73,8 +73,59 @@ bool GeometryByDeflaring::computeLightSourceCenterperImg(const cv::Mat& image, c
 		return false; // Invalid image
 	}
 
-	cv::Mat grayImage;
-	cv::threshold(image, grayImage, 0, 255, cv::THRESH_BINARY|cv::THRESH_OTSU); 
+	cv::Mat grayImage, smoothed, grayImageAdap;
+	cv::GaussianBlur(image, smoothed, cv::Size(5, 5), 0);
+	cv::threshold(smoothed, grayImage, 0, 255, cv::THRESH_BINARY | cv::THRESH_OTSU);
+
+	cv::adaptiveThreshold(image, grayImageAdap, 255, cv::ADAPTIVE_THRESH_GAUSSIAN_C, cv::THRESH_BINARY, 301, 2);
+
+	cv::Mat cannyEdges;
+	cv::Canny(smoothed, cannyEdges, 50, 150);
+
+	/*cv::findContours(grayImage, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+	cv::drawContours()*/
+	
+	
+
+	auto biggestComponentCentroid = [](const cv::Mat& stats, const cv::Mat& centroid, const cv::Size& sz) -> int
+		{
+			if (stats.empty() || centroid.empty())
+				throw std::invalid_argument("Invalid Matrix provided");
+			if (stats.type() != CV_32S || centroid.type() != CV_64F)
+				throw std::invalid_argument("Wrong dataype of input matcies");
+			if (stats.rows == 0 || stats.rows != centroid.rows)
+				throw std::invalid_argument("Corrupted Matrices");
+
+			int area{ std::numeric_limits<std::int32_t>::min() };
+			const int img_area{ sz.area() };
+
+			int row_of_interest{ -1 };
+
+			for (int row = 0; row < stats.rows; ++row) {
+				const std::int32_t* comoponent_area{ stats.ptr<std::int32_t>(row, cv::CC_STAT_AREA) };
+				if (*comoponent_area > area && *comoponent_area < img_area) {
+					area = *comoponent_area;
+					row_of_interest = row;
+				}
+			}
+
+			return row_of_interest;
+		};
+
+	cv::Mat labeledImage, stats, centroids;
+	cv::connectedComponentsWithStats(grayImage, labeledImage, stats, centroids);
+
+	int row = biggestComponentCentroid(stats, centroids, grayImage.size());
+
+	if (row < 0) 
+		return false; // No valid component found
+	
+
+	cv::Mat mask = (labeledImage == row);
+
+	cv::erode(mask, mask, cv::getStructuringElement(cv::MORPH_RECT, cv::Size(3, 3)), {-1, -1}, 50);
+
+	cv::Mat newImage = smoothed.setTo(0, ~mask);
 
 	std::vector<std::vector<cv::Point>> contours;
 
