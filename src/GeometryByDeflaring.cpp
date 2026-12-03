@@ -66,7 +66,8 @@ bool GeometryByDeflaring::havedifferentROI(const cv::Rect& roi1, const cv::Rect&
 	return true;
 }
 
-
+// We Stop here. It is propably better to first get better images
+// At this point one can not see what kind of image processing is necessary since the image quality is not good enough.
 bool GeometryByDeflaring::computeLightSourceCenterperImg(const cv::Mat& image, cv::Point2d& lightSourceCenter, cv::Point2d& secondBrightestPoint) const {
 	// Check if the image is valid
 	if (image.empty() || image.type() != CV_8UC1) {
@@ -84,6 +85,7 @@ bool GeometryByDeflaring::computeLightSourceCenterperImg(const cv::Mat& image, c
 
 	/*cv::findContours(grayImage, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
 	cv::drawContours()*/
+	
 	
 	
 

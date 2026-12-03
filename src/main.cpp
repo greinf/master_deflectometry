@@ -14,9 +14,9 @@
 
 int main() {
 
-    std::filesystem::path path{ "C:/Users/Guido/Desktop/Master/Project/deflectometrie/data/2026-11-29_CeresTri_Boundary_Guess[0.1-0.9]/NoiseInfluecne_Fix_Coefficients.csv" };
+    std::filesystem::path path{ "C:/Users/Guido/Desktop/Master/Project/deflectometrie/data/2026-12-03_CeresTri_HomographyTEST[0.1-0.9]/NoiseInfluecne_Fix_Coefficients.csv" };
 
-    std::string geometrybyDeflaring{ "C:/Users/Guido/Desktop/ApertureGhostTest" };
+    /*std::string geometrybyDeflaring{ "C:/Users/Guido/Desktop/ApertureGhostTest" };
 
     std::vector<cv::Mat> images{};
 
@@ -26,12 +26,12 @@ int main() {
 
     GeometryByDeflaringResult result1{};
 
-    geo.compute(result1);
-
+    geo.compute(result1);*/
 
 
     std::vector<DistortionCalibrationConfig> models(1);
 
+    /*
     auto protocolls = CameraCalibration::DistortionCalibrationProtocoll::readDistortionProtocoll(path);
 
     auto protocolls_conv = CameraCalibration::DistortionCalibrationProtocoll::sort_for_converged(protocolls, true);
@@ -40,7 +40,8 @@ int main() {
 
     std::cout << **protocolls_conv.begin();
 
-    protocolls_conv.at(0)->visualize_lines({ 1000, 1000 }, path.parent_path().string(), true);
+    protocolls_conv.at(0)->visualize_lines({ 1000, 1000 }, path.parent_path().string(), true);*/
+
 
     // CameraCalibration::DistortionCalibrationProtocoll::analyse_WorstRMS(protocolls);
 
@@ -50,45 +51,21 @@ int main() {
     config.fixK3 = false;
     config.fixTangent = false;
     config.pointRefinement = false;
-    config.loss = DistortionCalibrationConfig::Loss_function::Triangle_Area;
-    config.useInitialPBS_Guess = true;
+    config.loss = DistortionCalibrationConfig::Loss_function::Homography;
+    config.useInitialPBS_Guess = false;
     config.damping_guess[DistortionCalibrationConfig::PBS_X_Guess] = 0.1;
     config.initial_guess[DistortionCalibrationConfig::PBS_X_Guess] = -0.200;
     config.initial_guess[DistortionCalibrationConfig::PBS_Y_Guess] = -0.200;
+    config.homography_config.n_pictures = 1;
+    config.homography_config.checker_width = 0.3;
+    config.homography_config.H = cv::Mat::eye({ 3,3 }, CV_64F);
+    config.homography_config.checkerboard_dimensions = { 7,7 };
+    
 
     models[0] = config;
 
     std::random_device rd;
     DistortionCalibrationResult result{};
-
-    /*result.k1 = -0.00120987;
-    result.k2 = -0.0041252;
-    result.k3 = 0.00460893;
-    result.p1 = 0.0211899;
-    result.p2 = 0.0212835;
-    result.x_PBS = 0.248721;
-    result.y_PBS = 0.252693;
-
-    CameraCalibration::_gtData_Analyse gt{};
-    gt.loss = DistortionCalibrationConfig::Loss_function::Triangle_Area;
-    gt.calculate_residuals = true;
-    gt.k1 = 0.01;
-    gt.k2 = -0.02;
-    gt.k3 = 0.015;
-    gt.p1 = 0.02;
-    gt.p2 = 0.02;
-    gt.x_PBS = 0.0;
-    gt.y_PBS = 0.0;
-    gt.noise = 1.9;*/
-
-    /* std::vector<double> res;
-     CameraCalibration::analyseDistortionResults(
-         gt,
-         result,
-         true,
-         res,
-         { 20, 20 }
-     );*/
 
     std::size_t retry{ 100 };
 
@@ -119,3 +96,32 @@ int main() {
         }
     }
 }
+
+/*result.k1 = -0.00120987;
+    result.k2 = -0.0041252;
+    result.k3 = 0.00460893;
+    result.p1 = 0.0211899;
+    result.p2 = 0.0212835;
+    result.x_PBS = 0.248721;
+    result.y_PBS = 0.252693;
+
+    CameraCalibration::_gtData_Analyse gt{};
+    gt.loss = DistortionCalibrationConfig::Loss_function::Triangle_Area;
+    gt.calculate_residuals = true;
+    gt.k1 = 0.01;
+    gt.k2 = -0.02;
+    gt.k3 = 0.015;
+    gt.p1 = 0.02;
+    gt.p2 = 0.02;
+    gt.x_PBS = 0.0;
+    gt.y_PBS = 0.0;
+    gt.noise = 1.9;*/
+
+    /* std::vector<double> res;
+     CameraCalibration::analyseDistortionResults(
+         gt,
+         result,
+         true,
+         res,
+         { 20, 20 }
+     );*/

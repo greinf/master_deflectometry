@@ -328,67 +328,7 @@ bool CameraCalibration::saveStereoCalibration(const std::string& name, const Cal
     } catch (const cv::Exception& e) { std::cerr << e.what() << '\n'; return false; }
 }
 
-/*
- * Ceres replacement for CameraCalibration::DistortionCalibration.
- * C++17, Ceres 2.2, OpenCV; uses your existing CameraCalibration.hpp.
- * Scope: Triangle_Area and Curvature, each with/without point refinement.
- *
- * INTEGRATION
- * 1. Remove ONLY the old definition of CameraCalibration::DistortionCalibration
- *    from your .cpp (keep the declaration in CameraCalibration.hpp).
- * 2. Add this file to the same target. Keep all other framework functions.
- * 3. CMake (replace your_target with your existing target):
- *      find_package(Ceres 2.2 REQUIRED)
- *      target_sources(your_target PRIVATE DistortionCalibration_Ceres.cpp)
- *      target_link_libraries(your_target PRIVATE Ceres::ceres)
- *    Keep your existing OpenCV dependencies and include directories.
- * 4. Calls are unchanged:
- *      config.pointRefinement = false;
- *      config.loss = DistortionCalibrationConfig::Loss_function::Curvature;
- *      auto result = CameraCalibration::DistortionCalibration(points, config);
- *    Alternatively use Loss_function::Triangle_Area.
- *    Set config.pointRefinement=true for constrained point correction.
- *    If your declaration is non-static, call through your existing instance.
- *
- * MODEL CONTRACT
- * - Input coordinates and scaling are unchanged; no pixel conversion here.
- * - x = measured.x + x_PBS; y = measured.y + y_PBS.
- * - Returned PBS values are shifts. The physical center is (-x_PBS,-y_PBS).
- * - Same polynomial, same first/inner/last triples, same signed residuals.
- * - Triangle_Area is signed DOUBLE area, just as in the original code.
- * - Without point refinement: minimize 0.5 * sum(residual^2).
- * - With point refinement: minimize 0.5 * sum(dx_i^2+dy_i^2), subject
- *   to ALL selected straightness residuals being zero. An outer augmented
- *   Lagrangian loop solves this numerically to the tolerances below. This
- *   is NOT a single fixed-weight compromise between straightness and shifts.
- *   Identity point weights match the supplied original implementation.
- * - No robust loss, bounds, or parameter regularization are added.
- * - All parameters start at zero; inactive coefficients are fixed at zero
- *   internally and returned as NaN, as in the original framework.
- * - result.residual is the unscaled signed CV_64F column vector in input order
- *   (evaluated WITH corrections when pointRefinement=true).
- * - Point corrections are TOTAL measured-coordinate shifts, BEFORE applying
- *   the distortion model. Reused points share one correction block.
- * - point_refine.assign_pt_correct retains pointers into imagePts, as in the
- *   old framework: keep imagePts alive and do not reallocate its points.
- * - Existing visualize_lines does NOT apply result.point_refine corrections.
- *   Its plots therefore still show correction of the original noisy data.
- *   To plot refined points, add the returned dx/dy to the corresponding
- *   input points BEFORE centering and evaluating the correction polynomial.
- * - Nonconvergence throws std::runtime_error, preserving the caller's catch
- *   behavior. The exception includes Ceres' termination diagnostics.
- * - Ceres stopping rules/iteration counts differ from the original LM loop.
- *   Numerical convergence does NOT certify parameter identifiability/accuracy.
- *
- * VALIDATION: compiled and executed with real Ceres 2.2.0 and OpenCV 4.10
- * using a minimal test header reproducing the interface visible in your .cpp.
- * Tested 32 synthetic runs: 4 active-coefficient models x 2 losses x
- * refinement on/off x noise 0/0.0002 (normalized coordinates). All passed.
- * Residual formulas and AutoDiff parameter Jacobians checked independently
- * against the original formulas and central finite differences (200 triples).
- * Your actual current CameraCalibration.hpp was not supplied; compilation
- * inside your full Windows/OpenCV 4.12 project remains to be verified.
- */
+
 namespace {
     namespace distortion_ceres_detail {
 
@@ -396,6 +336,11 @@ namespace {
 
         // Fixed internal layout, independent of the number of active coefficients.
         enum Parameter { K1, K2, K3, P1, P2, PBS_X, PBS_Y, ParameterCount };
+
+        // Eight possible Degrees of Freedom
+        struct Homography {
+            enum Index { H11, H12, H13, H21, H22, H23, H31, H32, ParameterCount };
+        };
         
         using Guess = DistortionCalibrationConfig::InitialGuess;
 
@@ -405,6 +350,64 @@ namespace {
         bool finiteScalar(const ceres::Jet<T, N>& x) {
             return finiteScalar(x.a); // Ceres also checks the produced Jacobians.
         }
+
+        struct DifferentiableHomography {
+            const cv::Point2d* const points;
+            const cv::Point3d* const GT_Obj_Points;
+
+            template<typename T> 
+            bool operator()(const T* const shared_parameters, const T* const unqiue_parameters, T* residual) const {
+                return evaluate(shared_parameters, unqiue_parameters, static_cast<const T*>(nullptr), residual);
+            }
+
+            template<typename T>
+            bool evaluate(const T* const shared_parameters, const T* const unique_parameters, const T* const a, T* residual) const {
+
+                for (int i = 0; i < Parameter::ParameterCount; ++i)
+                    if (!finiteScalar(shared_parameters[i])) return false;
+
+				for (int i = 0; i < Homography::ParameterCount; ++i)
+					if (!finiteScalar(unique_parameters[i])) return false;
+
+                T X, Y;
+                
+                const T x = T(points->x) + shared_parameters[PBS_X]
+                    + (a ? a[0] : T(0));
+                const T y = T(points->y) + shared_parameters[PBS_Y]
+                    + (a ? a[1] : T(0));
+                const T r2 = x * x + y * y;
+                const T r4 = r2 * r2;
+                const T r6 = r2 * r4;
+                const T radial = T(1) + shared_parameters[K1] * r2
+                    + shared_parameters[K2] * r4 + shared_parameters[K3] * r6;
+                X = x * radial + T(2) * shared_parameters[P1] * x * y
+                    + shared_parameters[P2] * (r2 + T(2) * x * x);
+                Y = y * radial + shared_parameters[P1] * (r2 + T(2) * y * y)
+                    + T(2) * shared_parameters[P2] * x * y;
+                if (!finiteScalar(X) || !finiteScalar(Y)) return false;
+                T X_H, Y_H;
+
+                const T x_H_num = unique_parameters[Homography::H11] * GT_Obj_Points->x +
+                    unique_parameters[Homography::H12] * GT_Obj_Points->y +
+                    unique_parameters[Homography::H13] * GT_Obj_Points->z;
+                const T y_H_num = unique_parameters[Homography::H21] * GT_Obj_Points->x +
+                    unique_parameters[Homography::H22] * GT_Obj_Points->y +
+                    unique_parameters[Homography::H23] * GT_Obj_Points->z;
+                const T denom = unique_parameters[Homography::H31] * GT_Obj_Points->x +
+                    unique_parameters[Homography::H32] * GT_Obj_Points->y +
+                    T(1) * GT_Obj_Points->z;
+                if (!finiteScalar(x_H_num) || !finiteScalar(y_H_num) || !finiteScalar(denom)) return false;
+
+                X_H = x_H_num / denom;
+                Y_H = y_H_num / denom;
+                
+                residual[0] = X - X_H;
+                residual[1] = Y - Y_H;
+
+                return true;
+            }
+        };
+
 
         struct LineResidual {
             std::array<cv::Point2d, 3> points;
@@ -478,6 +481,7 @@ namespace {
             }
         };
 
+		
         struct PBS_Initial_Guess {
             const double* initial_guess;
             const double* damping;
@@ -521,7 +525,7 @@ namespace {
         // Area and curvature have different units; these tolerances are numerical
         // checks, not pixel error bounds. No global optimality is implied.
         void solveRefined(
-            std::array<double, ParameterCount>& parameters,
+            std::array<double, Parameter::ParameterCount>& parameters,
             std::vector<std::array<double, 2>>& corrections,
             const std::vector<LineResidual>& functions,
             const std::vector<std::array<std::size_t, 3>>& triples,
@@ -636,6 +640,188 @@ namespace {
     } // namespace distortion_ceres_detail
 } // namespace
 
+
+// The data Must be ordered in a way, that the pts in GT and the image data, is ordered from left to right, top to bottom
+// Left -> Right: Must contain Checkerboardsize.width values
+// Top -> Bottom: Must contain Checkerboardsize.height values
+DistortionCalibrationResult CameraCalibration::DistortionCalibration(
+	const DistortionCalibrationData_Homography& data,
+    const DistortionCalibrationConfig& config)
+{
+    using namespace distortion_ceres_detail;
+    if (!config.valid()) throw std::invalid_argument("Invalid config file");
+    if (config.loss != Loss::Homography)
+        throw std::invalid_argument("Unsupported loss function");
+    if (!data.valid()) throw std::invalid_argument("Invalid data");
+
+    // Since TEst run we have to put here an other Test 
+    const std::size_t expected_pts_per_img = data.gt_objectPts.size();
+        //config.homography_config.checkerboard_dimensions[0] * config.homography_config.checkerboard_dimensions[1];
+
+    const std::size_t expected_resdiual_count{ expected_pts_per_img * data.imagePts.size() };
+
+	if (expected_pts_per_img != data.gt_objectPts.size())
+		throw std::invalid_argument("GT object points and homography config sizes differ");
+
+	for (const auto& data_pts : data.imagePts)
+		if (data_pts.size() != expected_pts_per_img)
+			throw std::invalid_argument("Image points and homography config sizes differ");
+
+	if (data.imagePts.size() != config.homography_config.n_pictures)
+		throw std::invalid_argument("Image points and homography config sizes differ");
+
+    const std::size_t radial = config.n_radial_coefficients();
+    const std::size_t tangential = config.n_tangential_coefficients();
+    if (radial > 3 || (tangential != 0 && tangential != 2))
+        throw std::invalid_argument("Invalid parameter count");
+
+    // We create for every provided imagePt a resdiual function
+    const std::size_t residual_count_per_img = data.imagePts.begin()->size();
+
+    std::map<const cv::Point2d*, std::pair<std::size_t, std::size_t>> point_indices;
+
+    ceres::Problem problem;
+
+    std::array<double, Parameter::ParameterCount> dist_parameter{};
+    std::vector<std::array<double, Homography::ParameterCount>> homography_parameter(config.homography_config.n_pictures, {});
+    //homography_parameter.reserve(config.homography_config.n_pictures);
+
+    // If only one Picture provided we can use (if provided) initial starting values for the homogrpahy
+    if (config.homography_config.n_pictures == 1 && config.homography_config.useHomographyGuess) {
+        std::cout << "Homography initial value is used \n";
+        auto& set = homography_parameter.begin();
+        for (std::size_t i = 0; i < Homography::ParameterCount; ++i) {
+            const std::size_t row{ i / 3 };
+            const std::size_t col{ i % 3 };
+            set->at(i) = config.homography_config.H.at<double>(row, col);
+        }
+    }
+
+    // --- Not implemented yet ---
+    if (config.pointRefinement) {
+		throw std::runtime_error("Point refinement is currently not supported for homography-based distortion calibration");
+
+        for (std::size_t img_idx = 0; img_idx < data.imagePts.size(); ++img_idx) {
+            const auto& image_pts = data.imagePts[img_idx];
+            for (std::size_t pt_idx = 0; pt_idx < image_pts.size(); ++pt_idx) {
+                point_indices.emplace(&image_pts[pt_idx], std::pair<std::size_t, std::size_t>{ img_idx, pt_idx });
+            }
+        }
+        // Problem description happens here. and Residual Blocks here. 
+    }
+
+    // --- No point refinement ---
+    for (std::size_t img_idx = 0; img_idx < data.imagePts.size(); ++img_idx) {
+        const auto& image = data.imagePts[img_idx];
+        for (std::size_t pt_idx = 0; pt_idx < image.size(); ++pt_idx) {
+            ceres::CostFunction* cost_function = 
+                new ceres::AutoDiffCostFunction<DifferentiableHomography, 2, Parameter::ParameterCount, Homography::ParameterCount>(
+                    new DifferentiableHomography{
+                        &data.imagePts.at(img_idx).at(pt_idx),
+                        &data.gt_objectPts.at(pt_idx)
+                    }
+                );
+            // If multiple images are provided, for each image a new homogrpahy is computed, while the distortion paramters are the same for all images
+            problem.AddResidualBlock(
+                cost_function,
+                nullptr,
+                dist_parameter.data(),
+                homography_parameter.at(img_idx).data());
+        }
+    }
+
+    // We add the initial guess for the PBS parameters if available and point refinement is not used
+    if (config.useInitialPBS_Guess)
+        problem.AddResidualBlock(
+            new ceres::AutoDiffCostFunction<PBS_Initial_Guess, 2, DistortionCalibrationConfig::InitialGuessCount>(
+                new PBS_Initial_Guess{
+                    config.initial_guess.data(),
+                    &config.damping_guess.data()[DistortionCalibrationConfig::PBS_X_Guess] }),
+                    nullptr, dist_parameter.data());
+
+
+    std::vector<int> fixed;
+    for (int i = static_cast<int>(radial); i < 3; ++i) fixed.push_back(i);
+    if (tangential == 0) {
+        fixed.push_back(P1);
+        fixed.push_back(P2);
+    }
+    
+    // ceres::problem::SetManifold
+    if (!config.pointRefinement && !fixed.empty())
+        problem.SetManifold(dist_parameter.data(),
+            new ceres::SubsetManifold(Parameter::ParameterCount, fixed));
+
+    std::vector<int> fixed_homogrpaphy;
+    if (config.homography_config.fixH11) fixed_homogrpaphy.push_back(Homography::H11);
+    if (config.homography_config.fixH12) fixed_homogrpaphy.push_back(Homography::H12);
+    if (config.homography_config.fixH13) fixed_homogrpaphy.push_back(Homography::H13);
+    if (config.homography_config.fixH21) fixed_homogrpaphy.push_back(Homography::H21);
+    if (config.homography_config.fixH22) fixed_homogrpaphy.push_back(Homography::H22);
+    if (config.homography_config.fixH23) fixed_homogrpaphy.push_back(Homography::H23);
+    if (config.homography_config.fixH31) fixed_homogrpaphy.push_back(Homography::H31);
+    if (config.homography_config.fixH32) fixed_homogrpaphy.push_back(Homography::H32);
+
+    for (auto& homography_para : homography_parameter) {
+        problem.SetManifold(homography_para.data(),
+            new ceres::SubsetManifold(Homography::ParameterCount, fixed_homogrpaphy));
+    }
+
+    ceres::Solver::Options options;
+    options.minimizer_type = ceres::TRUST_REGION;
+    options.trust_region_strategy_type = ceres::LEVENBERG_MARQUARDT;
+    
+    options.linear_solver_type = ceres::DENSE_QR;
+    options.max_num_iterations = 1000;
+    options.max_num_consecutive_invalid_steps = 30;
+    options.jacobi_scaling = true;
+    options.function_tolerance = 1e-12;
+    options.gradient_tolerance = 1e-11;
+    options.parameter_tolerance = 1e-12;
+    options.num_threads = 1;
+    options.minimizer_progress_to_stdout = false;
+    options.logging_type = ceres::SILENT;
+
+    ceres::Solver::Summary summary;
+    std::size_t total_iterations = 0;
+    
+    ceres::Solve(options, &problem, &summary);
+    total_iterations = summary.iterations.empty() ? 0 : summary.iterations.size() - 1;
+    
+    const bool converged = summary.termination_type == ceres::CONVERGENCE;
+
+    if (!summary.IsSolutionUsable() || !converged)
+        throw std::runtime_error("Ceres distortion calibration failed:\n"
+            + summary.FullReport());
+    for (const double value : dist_parameter)
+        if (!std::isfinite(value))
+            throw std::runtime_error("Ceres returned non-finite parameters");
+
+    DistortionCalibrationResult result{};
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    result.k1 = radial > 0 ? dist_parameter[K1] : nan;
+    result.k2 = radial > 1 ? dist_parameter[K2] : nan;
+    result.k3 = radial > 2 ? dist_parameter[K3] : nan;
+    result.p1 = tangential > 0 ? dist_parameter[P1] : nan;
+    result.p2 = tangential > 0 ? dist_parameter[P2] : nan;
+    result.x_PBS = dist_parameter[PBS_X];
+    result.y_PBS = dist_parameter[PBS_Y];
+    result.converged = converged;
+    // Ceres iteration zero is the initial evaluation, not an optimization step.
+    result.iterations = total_iterations;
+    result.residual = cv::Mat(static_cast<int>(expected_resdiual_count), 1, CV_64F);
+
+    ceres::Problem::EvaluateOptions evaluate_options;
+    evaluate_options.apply_loss_function = false;
+
+    std::vector<double> residuals{};
+
+    problem.Evaluate(evaluate_options, nullptr, &residuals, nullptr, nullptr);
+    result.residual = cv::Mat(residuals, true);
+    return result;
+}
+
+
 DistortionCalibrationResult CameraCalibration::DistortionCalibration(
     const std::vector<std::vector<cv::Point2d>>& imagePts,
     const DistortionCalibrationConfig& config)
@@ -668,7 +854,7 @@ DistortionCalibrationResult CameraCalibration::DistortionCalibration(
     if (residual_count < radial + tangential + 2)
         throw std::runtime_error("Not enough equations for optimization");
     // Parameters are first set to Zero
-    std::array<double, ParameterCount> parameters{}; // Same zero start as old LM.
+    std::array<double, Parameter::ParameterCount> parameters{}; // Same zero start as old LM.
 
     // For every Residual, a LineResidual Object is created
     std::vector<LineResidual> residual_functions;
@@ -714,7 +900,7 @@ DistortionCalibrationResult CameraCalibration::DistortionCalibration(
 
             if (!config.pointRefinement) 
                 problem.AddResidualBlock(
-                    new ceres::AutoDiffCostFunction<LineResidual, 1, ParameterCount>(
+                    new ceres::AutoDiffCostFunction<LineResidual, 1, Parameter::ParameterCount>(
                         new LineResidual(functor)),
                     nullptr, 
                     parameters.data());
@@ -732,16 +918,20 @@ DistortionCalibrationResult CameraCalibration::DistortionCalibration(
     // ceres::problem::SetManifold
     if (!config.pointRefinement && !fixed.empty())
         problem.SetManifold(parameters.data(),
-            new ceres::SubsetManifold(ParameterCount, fixed));
+            new ceres::SubsetManifold(Parameter::ParameterCount, fixed));
 
 	// We add the initial guess for the PBS parameters if available and point refinement is not used
 	if (!config.pointRefinement && config.useInitialPBS_Guess)
 		problem.AddResidualBlock(
 			new ceres::AutoDiffCostFunction<PBS_Initial_Guess, 2, DistortionCalibrationConfig::InitialGuessCount>(
-				new PBS_Initial_Guess{ 
+				new PBS_Initial_Guess{
                     config.initial_guess.data(),
                     &config.damping_guess.data()[DistortionCalibrationConfig::PBS_X_Guess]}),
 			nullptr, parameters.data());
+
+    //if (config.useHomographyLoss) {
+    //    // Extension
+    //}
 		
     ceres::Solver::Options options;
     options.minimizer_type = ceres::TRUST_REGION;
@@ -1970,6 +2160,20 @@ DistortionCalibrationResult CameraCalibration::DistortionCalibration(
 //    return result;
 //}
 
+std::vector<cv::Point2d> CameraCalibration::DistortionCalibrationProtocoll::flattenLineRepresentation(
+    const std::vector<std::vector<cv::Point2d>>& lines) const 
+{
+    if (lines.empty()) throw std::invalid_argument("Empty Container provided");
+    std::vector<cv::Point2d> flatten{};
+    flatten.reserve(lines.size() * lines.begin()->size());
+    for (const auto& line : lines) {
+        for (const auto& pt : line) {
+            flatten.push_back(pt);
+        }
+    }
+    
+    return flatten;
+}
 
 void CameraCalibration::DistortionCalibrationProtocoll::pointCreation()
 {
@@ -2125,7 +2329,35 @@ void CameraCalibration::_TestDistortionCalibration(
     DistortionCalibrationResult result;
 
     try {
-        result = DistortionCalibration(protocoll.dist_Pts_noise, config);
+        if (config.loss == DistortionCalibrationConfig::Loss_function::Curvature ||
+            config.loss == DistortionCalibrationConfig::Loss_function::Triangle_Area)
+            result = DistortionCalibration(protocoll.dist_Pts_noise, config);
+
+        else if (config.loss == DistortionCalibrationConfig::Loss_function::Homography) {
+            DistortionCalibrationData_Homography data{};
+            auto flatten_dist = protocoll.flattenLineRepresentation(protocoll.dist_Pts);
+            auto flatten_dist_noise = protocoll.flattenLineRepresentation(protocoll.dist_Pts_noise);
+            auto flattenGT = protocoll.flattenLineRepresentation(protocoll.gt_Pts);
+
+            std::vector<std::vector<cv::Point2d>> distorted_flat{};
+            distorted_flat.push_back(flatten_dist);
+            protocoll.dist_Pts = distorted_flat;
+
+            std::vector<std::vector<cv::Point2d>> distorted_flat_noise;
+            distorted_flat_noise.push_back(flatten_dist_noise);
+            protocoll.dist_Pts_noise = distorted_flat_noise;
+
+            std::vector<std::vector<cv::Point2d>> gtPts_flat{};
+            gtPts_flat.push_back(flattenGT);
+            protocoll.gt_Pts = gtPts_flat;
+            
+            std::vector<cv::Point3d> homogenousGT;
+            cv::convertPointsToHomogeneous(protocoll.flattenLineRepresentation(protocoll.gt_Pts), homogenousGT);
+            data.gt_objectPts = homogenousGT;
+            
+            data.imagePts = protocoll.dist_Pts_noise;
+            result = DistortionCalibration(data, config);
+        }
     }
     catch (const std::exception& e) {
         std::cout << e.what() << std::endl;
@@ -2139,7 +2371,7 @@ void CameraCalibration::_TestDistortionCalibration(
 
     // Evaluate exactly the same measured points and loss as the optimizer.
     // PBS arguments are additive shifts, matching the optimizer convention.
-    auto evaluateResiduals = [](
+    auto evaluateResiduals = [&](
         double k1, double k2, double k3,
         double p1, double p2,
         double x_PBS, double y_PBS,
@@ -2195,9 +2427,14 @@ void CameraCalibration::_TestDistortionCalibration(
                         + 2.0 * p2 * x * y);
                 }
             }
-
-            const std::vector<double> values =
-                calculateResiduals(loss, corrected);
+            std::vector<double> values{};
+            if (loss == DistortionCalibrationConfig::Loss_function::Curvature ||
+                loss == DistortionCalibrationConfig::Loss_function::Triangle_Area) {
+                values = calculateResiduals(loss, corrected);
+            }
+            else if (loss == DistortionCalibrationConfig::Loss_function::Homography) {
+                values = calculateResiduals(loss, corrected, protocoll.gt_Pts.at(0));
+            }
 
             return cv::Mat(values, true);
         };
@@ -2649,22 +2886,41 @@ void CameraCalibration::analyseDistortionResults(
 
 std::vector<double> CameraCalibration::calculateResiduals(
     const DistortionCalibrationConfig::Loss_function& loss,
-    const std::vector<std::vector<cv::Point2d>>& points_undistortedGT)
+    const std::vector<std::vector<cv::Point2d>>& points_undistortedGT,
+    const std::vector<cv::Point2d> groundTruth)
 {
     using Triple = std::array<cv::Point2d, 3>;
     std::vector<Triple> triples;
 
-    for (const auto& line : points_undistortedGT) {
-        if (line.size() < 3)
-            continue;
+    if (loss == DistortionCalibrationConfig::Loss_function::Curvature ||
+        loss == DistortionCalibrationConfig::Loss_function::Triangle_Area) 
+    {
+        for (const auto& line : points_undistortedGT) {
+            if (line.size() < 3)
+                continue;
 
-        for (std::size_t i = 1; i < line.size() - 1; ++i) {
-            triples.push_back(Triple{
-                line.front(),
-                line[i],
-                line.back()
-                });
+            for (std::size_t i = 1; i < line.size() - 1; ++i) {
+                triples.push_back(Triple{
+                    line.front(),
+                    line[i],
+                    line.back()
+                    });
+            }
         }
+    }
+
+    if (loss == DistortionCalibrationConfig::Loss_function::Homography) {
+        std::vector<double> residuals{};
+        for (const auto& img : points_undistortedGT) {
+            const std::size_t pts{ img.size() };
+            residuals.reserve(pts * 2);
+            if (pts != groundTruth.size()) throw std::runtime_error("Ground Truth size does not fit the image Pts size");
+            for (std::size_t i = 0; i < pts; ++i) {
+                residuals.push_back(img[i].x - groundTruth[i].x);
+                residuals.push_back(img[i].y - groundTruth[i].y);
+            }
+        }
+        return residuals;
     }
 
     auto triangleArea = [](const cv::Point2d& p1,
@@ -3070,6 +3326,19 @@ void CameraCalibration::DistortionCalibrationProtocoll::visualize_lines(
     cv::destroyAllWindows();
 }
 
+[[nodiscard]] bool DistortionCalibrationData_Homography::valid() const {
+	if(imagePts.empty())
+		return false;
+    const auto& first_image = imagePts.begin();
+
+	for (const auto& image : imagePts) {
+		if (image.size() != first_image->size() && 
+            image.size() != gt_objectPts.size())
+			return false;
+	}
+	return true;
+}
+
 // Distortion Calibration Config
 // Validity Check for additional Guess Parameters must be extended in the future if more parameters are added
 [[nodiscard]] bool DistortionCalibrationConfig::valid() const {
@@ -3092,8 +3361,41 @@ void CameraCalibration::DistortionCalibrationProtocoll::visualize_lines(
 		std::cout << "WARNING: USE INITIAL PBS GUESS IS TRUE BUT THE INITIAL VALUES ARE NOT FINITE" << std::endl;
         return false;
 	}
+    if (useInitialPBS_Guess == false) {
+        std::cout << "WARNING: IF POSSIBLE USE INITIAL PBS GUESS" << std::endl;
+    }
+
+	if (loss == Loss_function::Homography && pointRefinement) {
+		std::cout << "WARNING: Currently Homography is not implemented in conjunction with Point refinement" << std::endl;
+		return false;
+	}
+
+    if (loss == Loss_function::Homography) {
+        if (!homography_config.valid()) return false;
+    }
+
     return true;
 }
+
+[[nodiscard]] bool DistortionCalibrationConfig::Homography_Config::valid() const {
+    if (n_pictures == 0) return false;
+    if (checker_width <= 0.0) return false;
+    if (checkerboard_dimensions[X_Dir] == 0 || checkerboard_dimensions[Y_Dir] == 0)
+        return false;
+    if (useHomographyGuess) {
+        if (n_pictures > 1) {
+			std::cout << "WARNING: Homography Guess is discarded for multiple pictures" << std::endl;
+        }
+		if (H.type() != CV_64F || H.rows != 3 || H.cols != 3) {
+			std::cout << "WARNING: Homography Guess is not a 3x3 matrix of type CV_64F" << std::endl;
+			return false;
+		}
+        std::cout << "Homogrpahy initial starting values are Used \n. Be carefull - deviation from this starting values is not punished \n";
+    }
+
+    return true;
+}
+
 
 [[nodiscard]] std::size_t DistortionCalibrationConfig::n_radial_coefficients() const {
     if (!valid()) throw std::runtime_error("Invalid distortion Calib Config");

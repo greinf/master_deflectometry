@@ -15,6 +15,8 @@
 #include <ctime>
 #include <memory>
 #include <sstream>
+#include <execution>
+
 
 struct CalibrationConfig {
     cv::Size boardSize{ 11, 8 };
@@ -87,13 +89,38 @@ struct visualizeDistParameters {
 struct DistortionCalibrationConfig {
     enum Loss_function {
         Triangle_Area,
-        Curvature
+        Curvature,
+        Homography
     } loss{ Triangle_Area };
 
+	// At this point only the PBS Guess is implemented. The other parameters are there for easy future implementation.
     enum InitialGuess {K1_Guess, K2_Guess, K3_Guess, P1_Guess, P2_Guess, PBS_X_Guess, PBS_Y_Guess, InitialGuessCount};
 	std::array<double, InitialGuessCount> initial_guess{};
 	// Damping is used to limit the change of the initial guess. If damping is set to 0.0 the initial guess is fixed and not optimized
 	std::array<double, InitialGuessCount - 1> damping_guess{};
+
+    struct Homography_Config {
+        bool fixH11{ false };
+        bool fixH12{ false };
+        bool fixH13{ false };
+        bool fixH21{ false };
+        bool fixH22{ false };
+        bool fixH23{ false };
+        bool fixH31{ false };
+        bool fixH32{ false };
+
+		bool useHomographyGuess = false;
+        std::size_t n_pictures{ 0 };
+        double checker_width{ 0.0 };
+        enum Direction{X_Dir, Y_Dir, DirCount};
+        std::array<std::size_t, DirCount> checkerboard_dimensions{0, 0};
+
+        cv::Mat H{};
+        
+        [[nodiscard]] bool valid() const;
+    };
+
+    Homography_Config homography_config{};
 
     bool fixK1 = false;
     bool fixK2 = false;
@@ -108,6 +135,13 @@ struct DistortionCalibrationConfig {
 	[[nodiscard]] int n_parameters() const;
 };
 
+struct DistortionCalibrationData_Homography {
+	std::vector<std::vector<cv::Point2d>> imagePts{};
+	std::vector<cv::Point3d> gt_objectPts{};
+
+	// Small checkup if size fits for imagePts and gt_objectPts
+    [[nodiscard]] bool valid() const;
+};
 
 struct DistortionCalibrationResult {
     // Result of iterative algorithmus
@@ -238,6 +272,9 @@ public:
 
         void pointCreation();
 
+        std::vector<cv::Point2d> flattenLineRepresentation
+            (const std::vector<std::vector<cv::Point2d>>& line_representation) const;
+
         // n_th_point denotes how many lines of a given line are visualized
         void visualize_lines(
             const cv::Size& pixel_sz,
@@ -283,8 +320,17 @@ public:
         const std::pair<int, int>& supportPts = { 100, 100 }
         );
 
+    // Interface for the TriangleArea and ThreePointCurvature Loss function
+    // Both work with point refinement (Point refinement without a PBS Guess)
+    // Without Point refinement, for both Methods a PBS Guess can be Provided 
     [[nodiscard]] static DistortionCalibrationResult DistortionCalibration(
         const std::vector<std::vector<cv::Point2d>>& imagePts,
+        const DistortionCalibrationConfig& config);
+
+    // Interface ONLY for the Homogrpahy Loss function
+    // At this point no point refinement or a PBS guess
+    [[nodiscard]] static DistortionCalibrationResult DistortionCalibration(
+		const DistortionCalibrationData_Homography& data,
         const DistortionCalibrationConfig& config);
 
     [[nodiscard]] static MonoCalibrationResult calibrateMonoSyn(
@@ -353,7 +399,8 @@ public:
 private:
     static std::vector<double> calculateResiduals(
         const DistortionCalibrationConfig::Loss_function& loss,
-        const std::vector<std::vector<cv::Point2d>>& points_undistorted);
+        const std::vector<std::vector<cv::Point2d>>& points_undistorted,
+        const std::vector<cv::Point2d> = {});
 };
 
 
